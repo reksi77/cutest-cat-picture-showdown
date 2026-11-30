@@ -35,11 +35,30 @@ const MAX_BYTES = 1048576;
 if (written.length > MAX_BYTES) {
   throw new Error(`output is ${written.length} bytes, over the 1 MiB cap`);
 }
-// PNG IHDR: width at bytes 16-19, height at bytes 20-23, big-endian.
+// PNG IHDR: the first chunk must be IHDR — its 4-byte type lives at
+// bytes 12-15, and only then can the width at bytes 16-19 and height at
+// bytes 20-23, big-endian, be trusted. A zero dimension is not a picture.
+if (written.length < 33 || !written.subarray(12, 16).equals(Buffer.from("IHDR", "ascii"))) {
+  throw new Error("output is missing its IHDR chunk");
+}
 const width = written.readUInt32BE(16);
 const height = written.readUInt32BE(20);
+if (width === 0 || height === 0) {
+  throw new Error("output has a zero width or height");
+}
 if (width > 1024 || height > 1024) {
   throw new Error(`output is ${width}x${height}, over the 1024x1024 cap`);
+}
+// A whole PNG ends with its IEND chunk: a 12-byte trailer — 4-byte
+// length 0, the 4-byte type "IEND", then its fixed CRC 0xAE426082.
+// Anything else means the file was cut short.
+if (
+  written.length < 12 ||
+  !written.subarray(written.length - 12, written.length - 8).equals(Buffer.from([0, 0, 0, 0])) ||
+  !written.subarray(written.length - 8, written.length - 4).equals(Buffer.from("IEND", "ascii")) ||
+  written.readUInt32BE(written.length - 4) !== 0xae426082
+) {
+  throw new Error("output is missing a valid IEND trailer");
 }
 // The copy must be byte for byte the picture this repo ships.
 const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
